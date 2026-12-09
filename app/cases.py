@@ -10,6 +10,7 @@ from .common import (
     text_field, uuid_field, writable,
 )
 from .db import admin_change, new_id, stamp, utcnow
+from .lab import enabled as lab_enabled
 from .desk_reports import DIRECTIONS, OUTCOMES, TOPICS
 from .queries import cases as case_queries
 from .queries import chat as chat_queries
@@ -227,7 +228,12 @@ def case_detail(case_id):
     # 요청한 티켓을 감사 대상으로 먼저 지정해 권한 검사 실패도 기록할 수 있게 한다.
     # 담당 여부를 확인한 뒤 티켓 상태·배정 이력과, 기한 내에만 보여 줄 상담 본문을 조립한다.
     g.audit_target = ("CASE_VIEW", case_id, None)
-    case = assigned_case(case_id)
+    # 실습 모드에서는 로그인한 상담원의 담당 여부만 이 조회에서 확인하지 않는다.
+    if lab_enabled("LAB_CASE_IDOR"):
+        agent()
+        case = case_row(case_id)
+    else:
+        case = assigned_case(case_id)
     visible = content_visible(case)
     recs = recording_queries.for_case(case_id, g.actor)
     return {

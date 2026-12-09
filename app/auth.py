@@ -6,6 +6,7 @@ from werkzeug.security import check_password_hash
 
 from .common import ApiError, STAFF_COOKIE, deadline, digest, payload, staff_user, text_field
 from .db import stamp
+from .lab import enabled as lab_enabled
 from .queries import staff as staff_queries
 
 
@@ -62,7 +63,7 @@ def home():
     user = staff_user(required=False)
     if user:
         return redirect(staff_home(user))
-    return render_template("login.html")
+    return render_template("login.html", lab_comment_credentials=lab_enabled("LAB_COMMENT_CREDENTIALS"))
 
 
 def register_routes(app):

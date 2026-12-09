@@ -13,6 +13,7 @@ from .cases import PHONE_RECORD_FIELDS, assignment_log, phone_info, save_phone_r
 from .chat import message_info
 from .common import ApiError, admin, case_info, case_row, channel, content_visible, payload, staff_user, text_field, uuid_field
 from .db import admin_change, new_id, stamp
+from .lab import enabled as lab_enabled
 from .desk_reports import OUTCOMES, TOPICS, channel_metrics, dashboard_charts, midnight, quota_starts, report_range, statistics, today
 from .queries import ai_chat
 from .queries import cases as case_queries
@@ -34,7 +35,9 @@ def require_admin():
     # 모든 관리자 뷰 실행 전에 인증한 계정을 g에 담는다. 페이지 GET은 미로그인 시 로그인으로
     # 이동하고 권한이 부족하면 안내 화면을 표시한다. 변경 요청의 오류는 앱 공통 처리기로 보낸다.
     try:
-        g.admin_user = admin()
+        # 실습 모드에서는 공지 등록 한 경로만 상담원에게 허용한다.
+        g.admin_user = (staff_user() if lab_enabled("LAB_ADMIN_NOTICE") and
+                        request.endpoint == "management.publish_notice" else admin())
     except ApiError as error:
         if request.method != "GET":
             raise

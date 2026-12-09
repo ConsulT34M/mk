@@ -16,6 +16,7 @@ from .common import ApiError, staff_user
 from .db import audit, check_connection, close_db, db as get_db, stamp
 from .desk_reports import DIRECTIONS, OUTCOMES, TOPICS, duration
 from .maintenance import run_maintenance  # Existing Windows deployment entry point.
+from .lab import enabled as lab_enabled
 from .recordings import recordings as recordings_blueprint
 from .voice import voice
 from .voice_summaries import request_line
@@ -88,7 +89,8 @@ def api_failure(error):
     # 로그인·티켓 수락 오류는 해당 화면에 표시하고, 나머지는 코드와 메시지를 JSON으로 보낸다.
     g.error_code = error.code
     if request.endpoint == "login" and request.mimetype == "application/x-www-form-urlencoded":
-        return render_template("login.html", error=error.message), error.status
+        return render_template("login.html", error=error.message,
+                               lab_comment_credentials=lab_enabled("LAB_COMMENT_CREDENTIALS")), error.status
     if request.endpoint == "cases.claim" and request.mimetype == "application/x-www-form-urlencoded":
         return render_template("denied.html", user=staff_user(required=False), error=error.message), error.status
     return jsonify(code=error.code, message=error.message), error.status
@@ -124,8 +126,11 @@ def finish(response):
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     # 음성 상담을 제공하는 문의 화면에서만 브라우저의 blob 미디어와 OpenAI 연결을 허용한다.
+    board_xss = (lab_enabled("LAB_BOARD_XSS") and request.endpoint in {"management.index", "queue_page"}
+                 and request.args.get("tab") == "board" and request.args.get("post"))
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+        "default-src 'self'; script-src 'self'" + (" 'unsafe-inline'" if board_xss else "") +
+        "; style-src 'self'; img-src 'self' data:; "
         "form-action 'self'; frame-ancestors 'none'; base-uri 'none'; "
         + ("media-src 'self' blob:; connect-src 'self' https://api.openai.com"
            if request.endpoint == "inquiry_page" else "media-src 'self'")

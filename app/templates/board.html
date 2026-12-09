@@ -34,7 +34,7 @@
   {% elif post %}
   <h3>{{ post.title }}</h3>
   <p class="board-byline">{{ post.author }} · <time datetime="{{ post.created_at|utcstamp }}">{{ post.created_at.strftime('%Y-%m-%d') }}</time></p>
-  <div class="board-body">{{ post.body }}</div>
+  <div class="board-body">{% if lab_board_xss %}{{ post.body|safe }}{% else %}{{ post.body }}{% endif %}</div>
   {% if can_delete %}
   <div class="admin-actions board-tools">
     {% if post.author_id == user.staff_id %}<a class="admin-btn" href="{{ url_for(endpoint, tab='board', page=page, post=post.post_id, write=1) }}">수정</a>{% endif %}

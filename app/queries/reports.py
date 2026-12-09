@@ -1,6 +1,7 @@
 """상담·통화 통계, 목표 실적과 감사 이력."""
 
 from ..db import one, rows, run
+from ..lab import enabled as lab_enabled
 
 PERIODS = (("daily", "일간"), ("weekly", "주간"), ("monthly", "월간"))
 STATISTIC_COLUMNS = {
@@ -54,8 +55,11 @@ def statistics(breakdown, start, end, *, staff_id=None, team_id=None, own_team=F
     elif team_id:
         scope = "a.team_id=%s"
     voice = breakdown == "duration"
+    # 실습 모드의 알 수 없는 by 값은 SQL 식으로 그대로 사용한다.
+    column = (STATISTIC_COLUMNS.get(breakdown, breakdown) if lab_enabled("LAB_SQL_INJECTION")
+              else STATISTIC_COLUMNS[breakdown])
     return rows(
-        f"SELECT {STATISTIC_COLUMNS[breakdown]} AS bucket, COUNT(*) AS n, SUM(c.channel='WEB') AS chats, SUM(c.channel='PHONE') AS calls, "
+        f"SELECT {column} AS bucket, COUNT(*) AS n, SUM(c.channel='WEB') AS chats, SUM(c.channel='PHONE') AS calls, "
         "SUM(IF(c.call_direction='INBOUND',c.talk_seconds,NULL)) AS inbound, "
         "SUM(IF(c.call_direction='OUTBOUND',c.talk_seconds,NULL)) AS outbound, SUM(c.talk_seconds) AS seconds, "
         "COUNT(c.talk_seconds) AS timed FROM visible_case c JOIN staff_account a ON a.staff_id=c.current_agent_id "

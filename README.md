@@ -29,6 +29,20 @@ docker compose up -d --build --wait
 
 새 로컬 환경의 기본값입니다. 새 DB를 만들 때 `.env`에 지정한 `DEMO_ADMIN_PASSWORD`를 관리자 초기 비밀번호로 사용하며, 기존 DB의 계정과 비밀번호는 재시작 후에도 유지됩니다. 재배정 시연용 상담원 `agent1`, `agent2`의 비밀번호는 `.env`의 `DEMO_AGENT1_PASSWORD`, `DEMO_AGENT2_PASSWORD`에 있습니다.
 
+## 취약점 실습 스위치
+
+`.env`에서 각 값을 `1`로 켜고 `0`으로 끕니다. 기본값은 모두 `0`이며 변경 후 앱을 재시작합니다. Docker Compose 실행 시에도 같은 값을 앱 컨테이너에 전달합니다.
+
+| 변수 | 켰을 때 |
+|---|---|
+| `LAB_COMMENT_CREDENTIALS` | 로그인 HTML 주석에 시연용 상담원 `test / test`를 표시 |
+| `LAB_SQL_INJECTION` | 상담 통계의 `by` 값을 SQL 식으로 사용 |
+| `LAB_CASE_IDOR` | 로그인한 상담원이 다른 상담원의 티켓 상세를 조회 가능 |
+| `LAB_BOARD_XSS` | 게시글 본문 HTML을 실행하고 해당 게시글 화면의 CSP를 완화 |
+| `LAB_ADMIN_NOTICE` | 상담원도 관리자 공지 등록 API를 호출 가능 |
+
+실습 DB에는 가상 데이터만 넣고, 인터넷에 연결된 ALB에서는 참가자 접근을 제한합니다. 주석에 표시하는 계정은 `seed-demo`로 생성한 시연용 계정이며 AWS·DB·OpenAI 비밀값은 표시하지 않습니다.
+
 ## 티켓 접수와 담당자 변경
 
 웹채팅을 시연하려면 고객 탭에서 `/inquiry`의 ‘문의하기’를 누르고 메시지를 남깁니다. 버튼을 처음 누를 때 가상 고객의 대기 티켓이 발행됩니다. 상담원 탭에서 `test`로 로그인해 [대시보드](https://localhost:8443/portal?tab=dashboard)의 같은 번호 옆 ‘상담 받기’를 누르면 서로 답변을 주고받을 수 있습니다. 같은 브라우저에서 고객 세션이 유효한 동안 창을 닫고 다시 열어도 대화가 이어집니다. 종결 후에는 이전 대화를 읽거나 ‘새 문의하기’로 다음 티켓을 열 수 있습니다.

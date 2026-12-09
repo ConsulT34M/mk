@@ -5,6 +5,7 @@ from pymysql.err import IntegrityError
 
 from .common import ApiError, payload, staff_user, text_field, uuid_field
 from .db import new_id
+from .lab import enabled as lab_enabled
 from .queries import board as posts
 from .queries.staff import notices
 
@@ -36,7 +37,8 @@ def board_page(user):
         context.update(items=posts.list_posts(PAGE_SIZE, (page - 1) * PAGE_SIZE), pages=pages, notices=notices())
         if user["role"] == "ADMIN":
             context["notice_id"] = new_id()
-    return render_template("board.html", tab="board", user=user, post=post, writing=writing, page=page, **context)
+    return render_template("board.html", tab="board", user=user, post=post, writing=writing, page=page,
+                           lab_board_xss=lab_enabled("LAB_BOARD_XSS"), **context)
 
 
 def saved(user, post_id=None, status=200):
