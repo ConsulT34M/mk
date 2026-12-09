@@ -1,37 +1,24 @@
-import json
+"""Flask initialization, shared request handling and route registration."""
 import os
-import secrets
-import time
 from pathlib import Path
-from threading import Thread
-from urllib.request import Request, urlopen
-from uuid import NAMESPACE_URL, UUID, uuid5
+from uuid import UUID
 
-import click
 from dotenv import load_dotenv
-from flask import Flask, abort, g, jsonify, make_response, redirect, render_template, request, url_for
-from werkzeug.security import check_password_hash, generate_password_hash
+from flask import Flask, g, jsonify, render_template, request
 from werkzeug.middleware.proxy_fix import ProxyFix
 
-from . import openai_settings
+from . import auth, chat, portal, maintenance
 from .admin import init_admin, management, migrate_desk
 from .ai_chat import ai_chat
-from .board import board, board_page
-from .cases import agent_inbox, case_detail, cases as cases_blueprint, intake_case, staff_notes, waiting_tickets
-from .common import (
-    CHAT_COOKIE, INQUIRY_COOKIE, STAFF_COOKIE, ApiError, agent, case_row, customer_session, deadline, digest,
-    payload, staff_user, text_field,
-)
-from .db import audit, check_connection, close_db, db as get_db, new_id, stamp, utcnow
-from .desk_reports import DIRECTIONS, OUTCOMES, TOPICS, call_history, case_status_breakdown, dashboard_quota, duration, notices, report_range, statistics
-from .queries import cases as case_queries
-from .queries import chat as chat_queries
-from .queries import recordings as recording_queries
-from .queries import staff as staff_queries
-from .queries import voice as voice_queries
-from .recordings import purge, recordings as recordings_blueprint
+from .board import board
+from .cases import cases as cases_blueprint
+from .common import ApiError, staff_user
+from .db import audit, check_connection, close_db, db as get_db, stamp
+from .desk_reports import DIRECTIONS, OUTCOMES, TOPICS, duration
+from .maintenance import run_maintenance  # Existing Windows deployment entry point.
+from .recordings import recordings as recordings_blueprint
 from .voice import voice
-from .voice_summaries import request_line, summary_worker
+from .voice_summaries import request_line
 
 # 이 모듈에서 Flask 앱을 만들고 상담 티켓, 녹취, 관리자, 음성 상담 라우트를 연결한다.
 # 각 Blueprint의 뷰도 아래에 등록한 앱 공통 훅을 거쳐 응답한다.
@@ -48,6 +35,9 @@ app.config["S3_RECORDING_BUCKET"] = os.getenv("S3_RECORDING_BUCKET", "").strip()
 app.teardown_appcontext(close_db)
 # Blueprint 안의 @...get, @...post 등으로 선언한 경로가 여기서 앱의 URL 목록에 등록된다.
 # 예를 들어 url_for("management.index")는 management에 등록한 index 뷰의 주소를 만든다.
+auth.register_routes(app)
+portal.register_routes(app)
+chat.register_routes(app, cases_blueprint)
 app.register_blueprint(board)
 app.register_blueprint(cases_blueprint)
 app.register_blueprint(recordings_blueprint)
@@ -60,6 +50,7 @@ app.add_template_filter(request_line, "request_line")
 # 두 함수를 Flask CLI 명령으로 등록해, 앱을 실행하는 환경에서 DB 스키마를 준비할 수 있게 한다.
 app.cli.command("init-admin")(init_admin)
 app.cli.command("migrate-desk")(migrate_desk)
+maintenance.register_commands(app)
 # 화면마다 같은 코드표로 한글명을 찾고 같은 필터로 통화 길이를 표시한다.
 app.jinja_env.globals.update(topic_names=TOPICS, outcome_names=OUTCOMES, direction_names=DIRECTIONS)
 app.add_template_filter(duration, "duration")
@@ -142,360 +133,8 @@ def finish(response):
     return response
 
 
-def session_cookie(response, name, token, expires):
-    # 원본 토큰은 브라우저가 HTTPS 요청에 첨부한다. HttpOnly로 스크립트의 쿠키 읽기를 막고
-    # 브라우저의 쿠키 만료 시각을 호출자가 DB에 기록한 세션 만료 시각과 맞춘다.
-    response.set_cookie(name, token, expires=expires, httponly=True, secure=True, samesite="Lax", path="/")
-    return response
-
-
-@app.post("/staff/sessions")
-def login():
-    # 로그인 화면은 폼을, API 클라이언트는 JSON을 보낸다. 두 경로 모두 활성 계정의
-    # 비밀번호 해시를 검증하고 같은 방식으로 세션을 발급한다.
-    form_login = request.mimetype == "application/x-www-form-urlencoded"
-    data = request.form if form_login else payload()
-    login_id = text_field(data.get("login_id"), 80)
-    password = data.get("password")
-    if not isinstance(password, str) or not password or len(password) > 512:
-        raise ApiError("INVALID_INPUT")
-    user = staff_queries.lock_login(login_id)
-    if not user or not check_password_hash(user["password_hash"], password):
-        raise ApiError("STAFF_AUTH_REQUIRED")
-    # 이 브라우저가 제시한 이전 세션을 교체한다. DB에는 새 토큰의 해시만 보관한다.
-    token = secrets.token_urlsafe(32)
-    expires = deadline("STAFF_SESSION_MINUTES", 30)
-    previous = request.cookies.get(STAFF_COOKIE)
-    if previous:
-        staff_queries.delete_session(digest(previous))
-    staff_queries.create_session(digest(token), user["staff_id"], expires)
-    destination = staff_home(user)
-    # 폼 제출 후에는 303으로 역할별 첫 화면을 GET하게 하고, JSON 호출에는 목적지와 만료 시각을 준다.
-    response = redirect(destination, code=303) if form_login else jsonify(
-        staff_id=user["staff_id"], role=user["role"], expires_at=stamp(expires), destination=destination,
-    )
-    return session_cookie(response, STAFF_COOKIE, token, expires)
-
-
-@app.post("/staff/sessions/logout")
-def logout():
-    # 현재 쿠키에 해당하는 서버 세션을 삭제한 뒤, 204 응답으로 브라우저의 쿠키도 지운다.
-    staff_user()
-    staff_queries.delete_session(digest(request.cookies[STAFF_COOKIE]))
-    response = make_response("", 204)
-    response.delete_cookie(STAFF_COOKIE, secure=True, httponly=True, samesite="Lax")
-    return response
-
-
-def enter_chat(code, as_page=False):
-    # 거래소에서 받은 일회용 코드를 특정 티켓의 채팅 세션으로 교환한다.
-    if not isinstance(code, str) or not code or len(code) > 256:
-        raise ApiError("ENTRY_CODE_UNUSABLE")
-    key = digest(code)
-    # 티켓 삭제 경로와 잠금 순서를 맞춘다. 티켓을 먼저 잠그고 이어서 코드 행을 잠가
-    # 동시에 두 요청이 들어와도 한 요청만 미사용 코드를 소비할 수 있게 한다.
-    case = chat_queries.lock_case_for_entry(key)
-    if not case:
-        raise ApiError("ENTRY_CODE_UNUSABLE")
-    item = chat_queries.lock_entry_code(key)
-    if not item or item["used_at"] or item["expires_at"] <= utcnow():
-        raise ApiError("ENTRY_CODE_UNUSABLE")
-    # 코드 사용 표시, 기존 채팅 세션 교체, 새 세션 발급은 한 요청의 트랜잭션에서 처리한다.
-    chat_queries.consume_entry_code(key)
-    previous = request.cookies.get(CHAT_COOKIE)
-    if previous:
-        chat_queries.delete_session(digest(previous))
-    token = secrets.token_urlsafe(32)
-    expires = deadline("CHAT_SESSION_MINUTES", 60)
-    chat_queries.create_session(digest(token), item["case_id"], expires)
-    # 종결된 티켓도 입장할 수 있다. JSON에는 읽기 전용 여부를 담고 폼은 채팅 화면으로 이동시킨다.
-    if as_page:
-        response = redirect(url_for("chat_page"), code=303)
-    else:
-        response = jsonify(case_id=item["case_id"], expires_at=stamp(expires), read_only=bool(case["closed_at"]))
-    return session_cookie(response, CHAT_COOKIE, token, expires)
-
-
-@app.post("/chat/sessions")
-def chat_login():
-    # JSON 클라이언트에는 티켓 ID와 만료 시각을 담은 응답에 세션 쿠키를 실어 보낸다.
-    return enter_chat(payload().get("entry_code"))
-
-
-@app.post("/chat/enter")
-def enter_form():
-    # 거래소 폼의 입장 코드는 POST 본문에서 읽고 채팅 화면으로 리디렉션한다.
-    return enter_chat(request.form.get("entry_code"), as_page=True)
-
-
 @app.get("/health")
 def health():
     # 간단한 SQL까지 성공해야 정상으로 응답하므로 DB 연결 상태도 함께 확인된다.
     check_connection()
     return {"status": "ok"}
-
-
-def staff_home(user):
-    # 로그인 직후와 이미 로그인한 직원의 재방문에 같은 역할별 시작 주소를 사용한다.
-    return url_for("management.index" if user["role"] == "ADMIN" else "queue_page")
-
-
-@app.get("/")
-def home():
-    # 첫 화면은 익명 방문도 가능하다. 유효한 직원 세션이 있으면 로그인 폼을 건너뛴다.
-    user = staff_user(required=False)
-    if user:
-        return redirect(staff_home(user))
-    return render_template("login.html")
-
-
-@app.get("/portal")
-def queue_page():
-    # 주소를 직접 열어도 세션과 역할을 확인해 로그인 화면, 관리자 화면, 상담원 데스크로 안내한다.
-    user = staff_user(required=False)
-    if not user:
-        return redirect(url_for("home"))
-    if user["role"] == "ADMIN":
-        return redirect(staff_home(user))
-    return agent_desk(user)
-
-
-@app.get("/portal/<uuid:case_id>")
-def detail_page(case_id):
-    # 상세 API와 같은 담당자 검사를 재사용한다. 실패 시 상태 코드를 유지하면서
-    # 브라우저에 표시할 접근 오류 페이지를 렌더링한다.
-    user = staff_user(required=False)
-    if not user:
-        return redirect(url_for("home"))
-    try:
-        detail = case_detail(case_id)
-    except ApiError as error:
-        g.error_code = error.code
-        return render_template("denied.html", user=user, error=error.message), error.status
-    return agent_desk(user, detail)
-
-
-def desk_lists(user, tab, channel=None):
-    # 전체 페이지와 부분 갱신 API가 같은 목록·건수를 사용하도록 현재 담당 티켓을 한 번 나눈다.
-    owned = agent_inbox(user["staff_id"])
-    active = [item for item in owned if item["status"] == "IN_PROGRESS"]
-    closed = [item for item in owned if item["status"] == "CLOSED"]
-    closed_count = len(closed)
-    if tab not in {"dashboard", "desk", "calls", "chats", "closed"}:
-        tab = "dashboard"
-    archive_channel = channel if tab == "closed" and channel in ("PHONE", "WEB") else None
-    channel = {"calls": "PHONE", "chats": "WEB"}.get(tab, archive_channel)
-    if channel:
-        closed = [item for item in closed if item["channel"] == channel]
-        active = [item for item in active if item["channel"] == channel]
-    return {
-        "tab": tab, "items": closed if tab == "closed" else active, "tickets": waiting_tickets(),
-        "archive_channel": archive_channel, "recent_cases": closed[:6] if tab == "closed" else [],
-        "active_count": len(active), "closed_count": closed_count, "channel_closed_count": len(closed),
-    }
-
-
-def agent_desk(user, detail=None):
-    # 상세 링크로 들어온 경우와 데스크가 목록의 첫 티켓을 자동 선택한 경우를 템플릿에서 구분한다.
-    explicit_case = detail is not None
-    tab = request.args.get("tab")
-    channel = request.args.get("channel")
-    if detail:
-        case = detail["case"]
-        channel = case["channel"]
-        channel_tab = "calls" if channel == "PHONE" else "chats"
-        tab = "closed" if case["status"] == "CLOSED" else channel_tab
-    if tab == "board":
-        return board_page(user)
-    if tab == "notices":
-        return redirect(url_for("queue_page", tab="board", _anchor="board-notices"))
-    if tab in ("stats", "recordings"):
-        dates = report_range()
-        data = {"dates": dates}
-        if tab == "recordings":
-            data["calls"] = call_history(user["staff_id"], dates)
-        else:
-            team = staff_queries.team_name(user["team_id"]) if user["team_id"] else None
-            own_team = bool(team and request.args.get("scope") == "team")
-            data.update(team=team, scope="team" if own_team else "mine",
-                        report=statistics(dates, staff_id=user["staff_id"], own_team=own_team))
-        return render_template("agent.html", user=user, tab=tab, **data)
-    data = desk_lists(user, tab, channel)
-    if not detail and data["tab"] != "dashboard" and data["items"]:
-        # 목록을 읽은 뒤 첫 티켓이 재배정되거나 삭제될 수 있다. 이때는 목록을 다시 읽게 한다.
-        try:
-            detail = case_detail(data["items"][0]["case_id"])
-        except ApiError as error:
-            if error.code not in ("CASE_ACCESS_DENIED", "CASE_NOT_FOUND"):
-                raise
-            return redirect(url_for("queue_page", tab=data["tab"], channel=data["archive_channel"]))
-        if (detail["case"]["status"] == "CLOSED") != (data["tab"] == "closed"):
-            return redirect(url_for("queue_page", tab=data["tab"], channel=data["archive_channel"]))
-    if not detail:
-        g.audit_target = ("CASE_LIST", None, None)
-    case = detail["case"] if detail else None
-    if data["tab"] == "dashboard":
-        data["notices"] = notices(latest=True)
-        data.update(case_summary=case_status_breakdown(), **dashboard_quota(user))
-    return render_template(
-        "agent.html", user=user, detail=detail, case=case, selected_id=case["case_id"] if case else None,
-        explicit_case=explicit_case, **data,
-    )
-
-
-@app.get("/portal/updates")
-def desk_updates():
-    # 데스크의 주기적 갱신 요청에 건수와 서버에서 렌더링한 HTML 조각을 JSON으로 응답한다.
-    # 선택된 티켓 ID는 목록 강조와 담당자 범위의 메모 조회에 사용한다.
-    user = agent()
-    data = desk_lists(user, request.args.get("tab"), request.args.get("channel"))
-    g.audit_target = ("CASE_LIST", None, None)
-    template = "_tickets.html" if data["tab"] == "dashboard" else "_inbox.html"
-    selected_id = request.args.get("case_id")
-    result = {
-        "waiting": len(data["tickets"]), "active": data["active_count"], "closed": data["closed_count"],
-        "listed": len(data["items"]), "channel_closed": data["channel_closed_count"],
-        "html": render_template(template, selected_id=selected_id, **data), "history_html": "",
-    }
-    if data["tab"] == "dashboard":
-        result["notice_html"] = render_template("_notices.html", notices=notices(latest=True))
-        result["quota_html"] = render_template("_quota_rows.html", **dashboard_quota(user))
-        result["chart_html"] = render_template("_case_chart.html", case_summary=case_status_breakdown())
-    elif data["tab"] == "closed":
-        result["history_html"] = render_template("_agent_history.html", recent_cases=data["recent_cases"])
-    if data["tab"] != "dashboard" and selected_id:
-        result["notes_html"] = render_template("_agent_notes.html", notes=staff_notes(selected_id, agent_id=user["staff_id"]))
-        if request.args.get("summaries") == "1":
-            result["summaries"] = {
-                row["recording_id"]: request_line(row["summary"])
-                for row in recording_queries.for_case(selected_id, user["staff_id"]) if row["summary"]
-            }
-    return result
-
-
-@app.get("/chat")
-def chat_page():
-    if request.args.get("enter") == "1":
-        abort(404)
-    session = customer_session()
-    if not session or not session["case_id"]:
-        return redirect(url_for("inquiry_page"))
-    case = case_row(session["case_id"])
-    return render_template("customer.html", case=case, actor="customer")
-
-
-@app.get("/inquiry")
-def inquiry_page():
-    # 공개 문의 페이지는 방문 세션만으로 열 수 있다. 이미 연결된 상담이 있으면 상태를 복원한다.
-    visitor = customer_session(INQUIRY_COOKIE)
-    case = None
-    if visitor and visitor["case_id"]:
-        case = case_queries.inquiry_status(visitor["case_id"])
-    policy_on = bool(voice_queries.policy()["enabled"])
-    # 운영자가 정한 음성 상담 상태와 실제 시작 가능 여부(서버 키 설정 포함)를 화면에 각각 전달한다.
-    response = make_response(render_template("inquiry.html", case=case, opened=request.args.get("chat") == "open", policy_on=policy_on,
-                                             voice_enabled=policy_on and openai_settings.configured()))
-    if not visitor:
-        # 첫 방문에서는 티켓 없이 방문 세션만 발급한다. 채팅 접수는 open_inquiry에서 처리한다.
-        token = secrets.token_urlsafe(32)
-        expires = deadline("CHAT_SESSION_MINUTES", 60)
-        chat_queries.create_visitor_session(digest(token), expires)
-        session_cookie(response, INQUIRY_COOKIE, token, expires)
-    return response
-
-
-@app.post("/inquiry/open")
-def open_inquiry():
-    # 방문 세션을 먼저 잠가 같은 브라우저의 두 탭에서 동시에 접수해도 한 티켓에 연결되게 한다.
-    visitor = customer_session(INQUIRY_COOKIE, lock=True)
-    if not visitor:
-        return redirect(url_for("inquiry_page", reconnect=1), code=303)
-    previous = visitor["case_id"]
-    # 첫 접수이거나 폼의 직전 티켓 ID가 현재 연결된 종결 티켓과 일치할 때만 새 문의를 만든다.
-    # 이미 처리한 폼이 다시 제출되면 기존에 연결된 상담으로 돌아간다.
-    new_inquiry = previous and request.form.get("closed_case_id") == previous and case_queries.closed_case(previous)
-    response = redirect(url_for("inquiry_page", chat="open"), code=303)
-    if previous is None or new_inquiry:
-        case_id, _ = intake_case(new_id(), new_id(), "WEB", request.form.get("inquiry_type") or None)
-        token = request.cookies[INQUIRY_COOKIE]
-        expires = deadline("CHAT_SESSION_MINUTES", 60)
-        chat_queries.link_session(digest(token), case_id, expires)
-        session_cookie(response, INQUIRY_COOKIE, token, expires)
-    return response
-
-
-def demo_id(label):
-    # 같은 이름에서 항상 같은 UUID를 만들어 데모 초기화와 CLI 조회가 같은 고객·티켓을 가리키게 한다.
-    return str(uuid5(NAMESPACE_URL, "urn:tm-demo:" + label))
-
-
-@app.cli.command("seed-demo")
-def seed_demo():
-    """Create the local demo's staff accounts, two web cases and one phone case."""
-    # 계정 테이블이 비었을 때만 데모 직원을 만든다. 티켓은 고정 ID를 써서 재실행 때 중복 접수를 막는다.
-    if not staff_queries.any_account():
-        for login_id, role in (("admin", "ADMIN"), ("test", "AGENT"), ("agent1", "AGENT"), ("agent2", "AGENT")):
-            password = "test" if login_id == "test" else os.environ[f"DEMO_{login_id.upper()}_PASSWORD"]
-            staff_queries.seed_account(new_id(), login_id, generate_password_hash(password), role)
-    for n in (1, 2):
-        case_queries.seed_web_case(demo_id(f"web-{n}"), demo_id(f"subject-{n}"), demo_id(f"intake-{n}"))
-    phone_id = demo_id("phone")
-    if not case_queries.existing_case(phone_id):
-        case_queries.seed_phone_case(phone_id, demo_id("subject-1"), demo_id("intake-phone"))
-        voice_queries.create_phone_response(phone_id)
-    get_db().commit()
-
-
-@app.cli.command("demo-entry")
-@click.option("--customer", type=click.Choice(["1", "2"]), default="1", show_default=True)
-@click.option("--channel", "kind", type=click.Choice(["WEB", "PHONE"]), default="WEB", show_default=True)
-@click.option("--new", "new_case", is_flag=True, help="Open a new ticket through the exchange API.")
-def demo_entry(customer, kind, new_case):
-    """Print a web chat entry code or a phone ticket ID for a synthetic customer."""
-    # 데모 CLI도 로컬 거래소 연동 API를 호출한다. --new는 새 접수를, 기본 동작은 최신 티켓을 선택한다.
-    base = "http://127.0.0.1:8000"
-    headers = {"Authorization": "Bearer " + os.environ["PARTNER_TOKEN"], "Content-Type": "application/json"}
-    subject = demo_id("subject-" + customer)
-
-    def exchange(path, data=None):
-        # 본문이 없으면 GET, JSON 본문이 있으면 POST로 보내 거래소용 응답을 읽는다.
-        body = None if data is None else json.dumps(data).encode()
-        with urlopen(Request(base + path, data=body, headers=headers), timeout=10) as result:
-            return json.load(result)
-
-    if new_case:
-        case_id = exchange("/cases", {"support_subject_ref": subject, "intake_request_id": new_id(), "channel": kind})["case_id"]
-    else:
-        items = exchange(f"/cases?support_subject_ref={subject}&channel={kind}")["items"]
-        if not items:
-            raise click.ClickException("이 채널에 접수된 티켓이 없습니다. --new로 접수해 주세요.")
-        case_id = items[0]["case_id"]
-    if kind == "PHONE":
-        # 전화 상담은 티켓 ID를 출력한다. 웹 채팅만 브라우저 입장에 쓸 일회용 코드가 필요하다.
-        click.echo(case_id)
-        return
-    grant = exchange(f"/cases/{case_id}/entry-codes", {"support_subject_ref": subject})
-    click.echo(grant["entry_code"])
-
-
-app.cli.command("purge")(purge)
-
-
-@app.cli.command("maintain")
-def maintain():
-    """Run retention cleanup and AI call summaries independently."""
-    # Flask CLI에서 상시 실행하는 유지보수 명령의 진입점이다.
-    run_maintenance(app)
-
-
-def run_maintenance(application):
-    # 요약 작업은 별도 스레드에서 진행한다. 보관 기한 정리는 매 회 새 앱 컨텍스트를 열어
-    # DB 연결을 정리하고, 한 번 실패해도 30초 뒤 다음 회차에서 다시 시도한다.
-    Thread(target=summary_worker, args=(application,), daemon=True).start()
-    while True:
-        try:
-            with application.app_context():
-                purge()
-        except Exception:
-            application.logger.exception("Retention cleanup will retry")
-        time.sleep(30)

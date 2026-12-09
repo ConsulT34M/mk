@@ -4,7 +4,7 @@
 
 ## 폴더 구성
 
-- `app/`에 Flask 코드가 있습니다. 화면 템플릿은 `app/templates/`, 스타일·스크립트·서비스 로고는 `app/static/`, 상담 데스크 시안은 `app/static/prototype/`에 있습니다.
+- `app/`에 Flask 코드가 있습니다. 화면 템플릿은 `app/templates/`, 스타일·스크립트·서비스 로고는 `app/static/`, 기능별 라우트는 `auth.py`(직원 로그인), `chat.py`(고객 문의·채팅), `portal.py`(상담원 화면), `cases.py`(티켓 접수·배정·응대)에 있습니다. `__init__.py`는 앱 초기화와 공통 요청 처리, `maintenance.py`는 데모·유지보수 CLI를 담당합니다.
 - `app/queries/`는 상담(`cases`), 채팅(`chat`), 직원(`staff`), 전화·AI 통화(`voice`), 녹취(`recordings`), 통계(`reports`)별 SQL을 관리합니다.
 - `mysql/`에는 데이터베이스 초기화 파일(`schema.sql`)과 관리자·상담 데스크 마이그레이션 SQL이 있습니다. `nginx/`에는 HTTPS 설정이 있습니다.
 - `tests/`에는 상담 흐름 통합 테스트가 있습니다. 로컬 디자인 원본은 `design/`에 보관합니다.

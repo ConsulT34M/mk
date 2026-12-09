@@ -9,7 +9,8 @@ from mysql.migrations import init_admin, migrate_desk, migrate_recording_labels
 from . import openai_settings
 from .board import board_page
 from .ai_usage import usage_report
-from .cases import PHONE_RECORD_FIELDS, assignment_log, message_info, phone_info, save_phone_response, set_assignee, staff_notes
+from .cases import PHONE_RECORD_FIELDS, assignment_log, phone_info, save_phone_response, set_assignee, staff_notes
+from .chat import message_info
 from .common import ApiError, admin, case_info, case_row, channel, content_visible, payload, staff_user, text_field, uuid_field
 from .db import admin_change, new_id, stamp
 from .desk_reports import OUTCOMES, TOPICS, channel_metrics, dashboard_charts, midnight, quota_starts, report_range, statistics, today
