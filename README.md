@@ -33,13 +33,13 @@ docker compose up -d --build --wait
 
 `.env`에서 각 값을 `1`로 켜고 `0`으로 끕니다. 기본값은 모두 `0`이며 변경 후 앱을 재시작합니다. Docker Compose 실행 시에도 같은 값을 앱 컨테이너에 전달합니다.
 
-| 변수 | 켰을 때 |
-|---|---|
-| `LAB_COMMENT_CREDENTIALS` | 로그인 HTML 주석에 시연용 상담원 `test / test`를 표시 |
-| `LAB_SQL_INJECTION` | 상담 통계의 `by` 값을 SQL 식으로 사용 |
-| `LAB_CASE_IDOR` | 로그인한 상담원이 다른 상담원의 티켓 상세를 조회 가능 |
-| `LAB_BOARD_XSS` | 게시글 본문 HTML을 실행하고 해당 게시글 화면의 CSP를 완화 |
-| `LAB_ADMIN_NOTICE` | 상담원도 관리자 공지 등록 API를 호출 가능 |
+| 변수 | 점검표 매핑 | MK 기능·경로 | 켰을 때 확인할 동작 |
+|---|---|---|---|
+| `LAB_COMMENT_CREDENTIALS` | 클라이언트 영역 노출, 중요정보 평문 노출 | 직원 로그인 `GET /` | 로그인 HTML 주석에서 시연용 상담원 계정 `test / test`가 보임 |
+| `LAB_SQL_INJECTION` | SQL 인젝션 | 상담 통계 `GET /portal?tab=stats&by=...` | `by` 값이 SQL 식으로 들어가 통계 조회 결과를 변조할 수 있음 |
+| `LAB_CASE_IDOR` | 상담 이력 수평 권한, 이용자 인가(수평) | 티켓 상세 `GET /staff/cases/<case_id>` | 로그인한 상담원이 다른 상담원 담당 티켓의 상세를 조회할 수 있음 |
+| `LAB_BOARD_XSS` | 크로스사이트 스크립팅(XSS) | 게시글 등록 `POST /staff/board/posts` → 게시글 상세 `GET /portal?tab=board&post=<post_id>` | 저장된 게시글 본문 HTML이 실행되고 해당 상세 화면의 CSP가 완화됨 |
+| `LAB_ADMIN_NOTICE` | 이용자 인가(수직) | 관리자 공지 등록 `POST /admin/notices` | 상담원이 관리자 공지를 등록할 수 있음. 관리자 화면 `GET /admin`은 여전히 접근 불가 |
 
 실습 DB에는 가상 데이터만 넣고, 인터넷에 연결된 ALB에서는 참가자 접근을 제한합니다. 주석에 표시하는 계정은 `seed-demo`로 생성한 시연용 계정이며 AWS·DB·OpenAI 비밀값은 표시하지 않습니다.
 
