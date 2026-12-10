@@ -20,7 +20,7 @@
       </header>
       <div class="login-content">
         <p id="login-help">발급받은 직원 계정으로 상담 데스크에 접속하세요.</p>
-        {% if lab_comment_credentials %}<!-- 실습용 상담원 계정: test / test -->{% endif %}
+        {% if lab_comment_credentials %}<!-- 임시 상담원 계정: test / test -->{% endif %}
         <form method="post" action="{{ url_for('login') }}" data-action="login" aria-describedby="login-help">
           <div class="login-fields">
             <label for="login-id">직원 아이디</label>

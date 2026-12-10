@@ -21,7 +21,7 @@
 {% macro stats(report, dates, tab, team_id='', scope='', scope_label='') %}
 <form class="report-filter" method="get"><input type="hidden" name="tab" value="{{ tab }}">
   {% if team_id %}<input type="hidden" name="team" value="{{ team_id }}">{% endif %}{% if scope %}<input type="hidden" name="scope" value="{{ scope }}">{% endif %}
-  {{ range_fields(dates) }}<button name="by" value="{{ report.by }}" class="admin-btn">조회</button>
+  {{ range_fields(dates) }}<label>정렬 <select name="sort"><option value="default" {% if report.sort == 'default' %}selected{% endif %}>기본순</option><option value="bucket" {% if report.sort == 'bucket' %}selected{% endif %}>항목순</option></select></label><button name="by" value="{{ report.by }}" class="admin-btn">조회</button>
   <nav aria-label="통계 항목" class="report-nav">{% for key,label in [('activity','처리 현황'),('topics','문의 유형'),('outcomes','처리 결과'),('duration','통화 시간')] %}
   <button name="by" value="{{ key }}" class="admin-btn" aria-pressed="{{ 'true' if report.by == key else 'false' }}">{{ label }}</button>{% endfor %}</nav>
 </form>

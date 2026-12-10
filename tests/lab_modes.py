@@ -4,11 +4,12 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from app import app
+from app.common import STAFF_COOKIE
 
 
 BASE = "https://localhost"
 FLAGS = ("LAB_COMMENT_CREDENTIALS", "LAB_SQL_INJECTION", "LAB_CASE_IDOR",
-         "LAB_BOARD_XSS", "LAB_ADMIN_NOTICE")
+         "LAB_BOARD_XSS", "LAB_ADMIN_NOTICE", "LAB_PREDICTABLE_SESSION_ID")
 
 
 def request(client, method, path, **kwargs):
@@ -21,12 +22,13 @@ def run():
         assert b"test / test" not in request(visitor, "GET", "/").data
         with patch.dict(os.environ, LAB_COMMENT_CREDENTIALS="1"):
             assert b"<!--" in request(visitor, "GET", "/").data
-            assert b"test / test" in request(visitor, "GET", "/").data
+            assert "<!-- 임시 상담원 계정: test / test -->" in request(visitor, "GET", "/").get_data(as_text=True)
 
         agent = app.test_client()
         other = app.test_client()
         partner = app.test_client()
         assert request(agent, "POST", "/staff/sessions", json={"login_id": "test", "password": "test"}).status_code == 200
+        assert not agent.get_cookie(STAFF_COOKIE).value.startswith("lab-")
         assert request(other, "POST", "/staff/sessions", json={
             "login_id": "agent1", "password": os.environ["DEMO_AGENT1_PASSWORD"]}).status_code == 200
         auth = {"Authorization": "Bearer " + os.environ["PARTNER_TOKEN"]}
@@ -46,12 +48,13 @@ def run():
         own_case = new_case()
         assert request(agent, "POST", f"/staff/cases/{own_case}/claim", json={}).status_code == 200
         assert request(agent, "POST", f"/staff/cases/{own_case}/close", json={"result_note": "실습"}).status_code == 200
-        query = {"tab": "stats", "by": "(SELECT 'LAB_SQL_OK')"}
+        query = {"tab": "stats", "sort": "(SELECT 'LAB_SQL_OK')"}
         assert request(agent, "GET", "/portal", query_string=query).status_code == 400
         with patch.dict(os.environ, LAB_SQL_INJECTION="1"):
             response = request(agent, "GET", "/portal", query_string=query)
             assert response.status_code == 200
-            assert b"LAB_SQL_OK" in response.data
+            assert request(agent, "GET", "/portal", query_string={
+                "tab": "stats", "by": "(SELECT 1)"}).status_code == 400
 
         post_id = str(uuid4())
         body = "<script>window.lab=1</script>"
@@ -72,6 +75,17 @@ def run():
         with patch.dict(os.environ, LAB_ADMIN_NOTICE="1"):
             assert request(agent, "POST", "/admin/notices", json=notice).status_code == 201
             assert request(agent, "GET", "/admin").status_code == 403
+
+        with patch.dict(os.environ, LAB_PREDICTABLE_SESSION_ID="1"):
+            first, second, guessed = (app.test_client() for _ in range(3))
+            for client in (first, second):
+                assert request(client, "POST", "/staff/sessions", json={
+                    "login_id": "test", "password": "test"}).status_code == 200
+            number = int(first.get_cookie(STAFF_COOKIE).value.removeprefix("lab-"))
+            assert second.get_cookie(STAFF_COOKIE).value == f"lab-{number + 1}"
+            guessed.set_cookie(STAFF_COOKIE, f"lab-{number + 1}")
+            assert request(guessed, "GET", "/portal").status_code == 200
+        assert request(guessed, "GET", "/portal").status_code == 302
 
 
 if __name__ == "__main__":

@@ -46,7 +46,7 @@ def case_status_counts():
     )
 
 
-def statistics(breakdown, start, end, *, staff_id=None, team_id=None, own_team=False):
+def statistics(breakdown, start, end, *, staff_id=None, team_id=None, own_team=False, sort="default"):
     # 직원이나 팀의 종결 건수와 통화 시간을 지정한 기준으로 집계한다.
     scope = "c.current_agent_id=%s"
     # 팀 통계는 상담원의 현재 소속 팀이나 관리자가 선택한 팀을 기준으로 한다.
@@ -55,16 +55,18 @@ def statistics(breakdown, start, end, *, staff_id=None, team_id=None, own_team=F
     elif team_id:
         scope = "a.team_id=%s"
     voice = breakdown == "duration"
-    # 실습 모드의 알 수 없는 by 값은 SQL 식으로 그대로 사용한다.
-    column = (STATISTIC_COLUMNS.get(breakdown, breakdown) if lab_enabled("LAB_SQL_INJECTION")
-              else STATISTIC_COLUMNS[breakdown])
+    column = STATISTIC_COLUMNS[breakdown]
+    default_order = "bucket DESC" if breakdown in ("activity", "duration") else "n DESC,bucket"
+    # 실습 모드에서는 정렬 요청값을 ORDER BY에 그대로 붙인다.
+    orders = {"default": default_order, "bucket": "bucket ASC"}
+    order = orders.get(sort, sort) if lab_enabled("LAB_SQL_INJECTION") else orders[sort]
     return rows(
         f"SELECT {column} AS bucket, COUNT(*) AS n, SUM(c.channel='WEB') AS chats, SUM(c.channel='PHONE') AS calls, "
         "SUM(IF(c.call_direction='INBOUND',c.talk_seconds,NULL)) AS inbound, "
         "SUM(IF(c.call_direction='OUTBOUND',c.talk_seconds,NULL)) AS outbound, SUM(c.talk_seconds) AS seconds, "
         "COUNT(c.talk_seconds) AS timed FROM visible_case c JOIN staff_account a ON a.staff_id=c.current_agent_id "
         f"WHERE c.closed_at>=%s AND c.closed_at<%s AND {scope} " + ("AND c.channel='PHONE' " if voice else "") +
-        "GROUP BY bucket ORDER BY " + ("bucket DESC" if breakdown in ("activity", "duration") else "n DESC,bucket"),
+        "GROUP BY bucket ORDER BY " + order,
         (start, end, team_id or staff_id))
 
 
