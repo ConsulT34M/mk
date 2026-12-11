@@ -45,7 +45,13 @@ def call_settings(policy):
     session = {
         "type": "realtime",
         "model": model,
-        "audio": {"output": {"voice": "marin"}},
+        "audio": {
+            "input": {
+                "noise_reduction": {"type": "near_field"},
+                "turn_detection": {"type": "server_vad", "threshold": 0.6},
+            },
+            "output": {"voice": "marin"},
+        },
         "instructions": (
             "말결 TM 고객센터의 AI 상담원으로 한국어 존댓말로 짧게 대화하세요. "
             "고객센터에서는 채팅 문의를 남기거나 상담원 응대를 요청할 수 있습니다. "

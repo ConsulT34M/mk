@@ -4,12 +4,11 @@ from unittest.mock import patch
 from uuid import uuid4
 
 from app import app
-from app.common import STAFF_COOKIE
 
 
 BASE = "https://localhost"
 FLAGS = ("LAB_COMMENT_CREDENTIALS", "LAB_SQL_INJECTION", "LAB_CASE_IDOR",
-         "LAB_BOARD_XSS", "LAB_ADMIN_NOTICE", "LAB_PREDICTABLE_SESSION_ID")
+         "LAB_BOARD_XSS", "LAB_ADMIN_NOTICE")
 
 
 def request(client, method, path, **kwargs):
@@ -28,7 +27,6 @@ def run():
         other = app.test_client()
         partner = app.test_client()
         assert request(agent, "POST", "/staff/sessions", json={"login_id": "test", "password": "test"}).status_code == 200
-        assert not agent.get_cookie(STAFF_COOKIE).value.startswith("lab-")
         assert request(other, "POST", "/staff/sessions", json={
             "login_id": "agent1", "password": os.environ["DEMO_AGENT1_PASSWORD"]}).status_code == 200
         auth = {"Authorization": "Bearer " + os.environ["PARTNER_TOKEN"]}
@@ -75,17 +73,6 @@ def run():
         with patch.dict(os.environ, LAB_ADMIN_NOTICE="1"):
             assert request(agent, "POST", "/admin/notices", json=notice).status_code == 201
             assert request(agent, "GET", "/admin").status_code == 403
-
-        with patch.dict(os.environ, LAB_PREDICTABLE_SESSION_ID="1"):
-            first, second, guessed = (app.test_client() for _ in range(3))
-            for client in (first, second):
-                assert request(client, "POST", "/staff/sessions", json={
-                    "login_id": "test", "password": "test"}).status_code == 200
-            number = int(first.get_cookie(STAFF_COOKIE).value.removeprefix("lab-"))
-            assert second.get_cookie(STAFF_COOKIE).value == f"lab-{number + 1}"
-            guessed.set_cookie(STAFF_COOKIE, f"lab-{number + 1}")
-            assert request(guessed, "GET", "/portal").status_code == 200
-        assert request(guessed, "GET", "/portal").status_code == 302
 
 
 if __name__ == "__main__":

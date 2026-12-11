@@ -30,8 +30,7 @@ def login():
     if not user or not check_password_hash(user["password_hash"], password):
         raise ApiError("STAFF_AUTH_REQUIRED")
     # 이 브라우저가 제시한 이전 세션을 교체한다. DB에는 새 토큰의 해시만 보관한다.
-    token = (f"lab-{staff_queries.next_lab_session_number()}" if lab_enabled("LAB_PREDICTABLE_SESSION_ID")
-             else secrets.token_urlsafe(32))
+    token = secrets.token_urlsafe(32)
     expires = deadline("STAFF_SESSION_MINUTES", 30)
     previous = request.cookies.get(STAFF_COOKIE)
     if previous:

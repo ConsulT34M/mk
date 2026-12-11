@@ -6,7 +6,6 @@ from uuid import UUID
 from flask import g, request
 
 from .db import stamp, utcnow
-from .lab import enabled as lab_enabled
 from .queries import cases as case_queries
 from .queries import chat as chat_queries
 from .queries import staff as staff_queries
@@ -140,8 +139,8 @@ def staff_user(required=True):
     # 쿠키가 가리키는 세션이 만료되지 않았고 연결된 계정도 활성 상태여야 직원으로 인정한다.
     token = request.cookies.get(STAFF_COOKIE)
     user = None
-    # 실습 스위치를 끄면 이미 발급한 순차 세션도 더 이상 인증하지 않는다.
-    if token and (not token.startswith("lab-") or lab_enabled("LAB_PREDICTABLE_SESSION_ID")):
+    # 로그인에서 발급하는 32바이트 난수 토큰은 인코딩하면 43자다.
+    if token and len(token) == 43:
         user = staff_queries.session_user(digest(token))
     if user:
         # g는 현재 앱 컨텍스트에 속한다. 이 요청의 감사 로그와 변경 이력이 같은 직원 ID를 사용한다.
