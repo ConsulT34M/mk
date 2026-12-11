@@ -5,11 +5,12 @@ import secrets
 from flask import Blueprint, g, redirect, request, url_for
 
 from .common import (
-    CHAT_COOKIE, INQUIRY_COOKIE, ApiError, admin, agent, assigned_case, call_datetime, case_info, case_row, channel,
-    content_visible, customer_session, deadline, digest, payload, staff_user, status,
+    ApiError, admin, agent, assigned_case, call_datetime, case_info, case_row, channel,
+    content_visible, deadline, digest, payload, staff_user, status,
     text_field, uuid_field, writable,
 )
 from .db import admin_change, new_id, stamp, utcnow
+from .lab import enabled as lab_enabled
 from .desk_reports import DIRECTIONS, OUTCOMES, TOPICS
 from .queries import cases as case_queries
 from .queries import chat as chat_queries
@@ -227,7 +228,12 @@ def case_detail(case_id):
     # 요청한 티켓을 감사 대상으로 먼저 지정해 권한 검사 실패도 기록할 수 있게 한다.
     # 담당 여부를 확인한 뒤 티켓 상태·배정 이력과, 기한 내에만 보여 줄 상담 본문을 조립한다.
     g.audit_target = ("CASE_VIEW", case_id, None)
-    case = assigned_case(case_id)
+    # 실습 모드에서는 로그인한 상담원의 담당 여부만 이 조회에서 확인하지 않는다.
+    if lab_enabled("LAB_CASE_IDOR"):
+        agent()
+        case = case_row(case_id)
+    else:
+        case = assigned_case(case_id)
     visible = content_visible(case)
     recs = recording_queries.for_case(case_id, g.actor)
     return {
@@ -336,62 +342,3 @@ def close_case(case_id):
     case_queries.close(case_id, case["closed_at"], note, outcome, deadline("CASE_RETENTION_MINUTES", 5))
     case["outcome"] = outcome
     return case_info(case)
-
-
-def chat_access(case_id, lock):
-    # 고객 채팅, 공개 문의, 직원 화면이 하나의 메시지 API를 공유한다.
-    # X-Chat-Actor는 확인할 세션을 지정하며, 각 경로에서 실제 쿠키나 담당자 배정을 검증한다.
-    actor = request.headers.get("X-Chat-Actor")
-    if actor not in (None, "customer", "inquiry", "staff"):
-        raise ApiError("INVALID_INPUT")
-    if actor in ("customer", "inquiry") or (actor is None and request.cookies.get(CHAT_COOKIE)):
-        # 역할을 명시하지 않고 거래소 채팅 쿠키가 있는 기존 호출도 고객 경로로 받는다.
-        session = customer_session(INQUIRY_COOKIE if actor == "inquiry" else CHAT_COOKIE)
-        if not session or not session["case_id"]:
-            raise ApiError("CHAT_SESSION_REQUIRED")
-        if session["case_id"] != case_id:
-            raise ApiError("CASE_ACCESS_DENIED")
-        # 고객이 보낸 메시지는 author_staff_id가 NULL이다. 직원 경로는 확인한 상담원의 ID를 반환한다.
-        return case_row(case_id, lock), None
-    case = assigned_case(case_id, lock)
-    return case, g.actor
-
-
-def message_info(row):
-    # 메시지 번호는 문자열로 직렬화하고 직원 ID 유무로 채팅 화면이 쓸 발신자 역할을 정한다.
-    return {
-        "message_id": str(row["message_id"]), "author_role": "AGENT" if row["author_staff_id"] else "CUSTOMER",
-        "body": row["body"], "sent_at": stamp(row["sent_at"]),
-    }
-
-
-@cases.route("/cases/<uuid:case_id>/messages", methods=["GET", "POST"])
-def messages(case_id):
-    # 읽기와 전송 모두 웹 티켓 권한을 확인한다. 전송은 티켓을 잠가 종결·재배정과 처리 순서를 맞춘다.
-    sending = request.method == "POST"
-    if not sending:
-        g.audit_target = ("CHAT_VIEW", case_id, None)
-    case, author = chat_access(case_id, lock=sending)
-    channel(case, "WEB")
-    if not sending:
-        history = []
-        # 본문 기한이 지나면 빈 목록을 반환하되, 화면이 갱신할 읽기 전용 여부와 티켓 상태는 전달한다.
-        if content_visible(case):
-            history = chat_queries.messages(case_id)
-        return {"items": [message_info(row) for row in history], "read_only": bool(case["closed_at"]), "status": status(case)}
-    data = payload()
-    message_key = uuid_field(data.get("client_message_id"))
-    body = text_field(data.get("body"))
-    existing = chat_queries.message_by_request(case_id, message_key)
-    # 서버 응답을 못 받아 같은 전송을 재시도할 수 있다. 기한 안에 같은 키·작성자·본문이 확인되면
-    # 종결 여부를 검사하기 전에 기존 메시지를 반환한다. 삭제된 본문이나 내용이 다른 재사용은 오류다.
-    if existing and content_visible(case):
-        if not existing["body"]:
-            raise ApiError("MESSAGE_REMOVED")
-        if existing["author_staff_id"] != author or existing["body"] != body:
-            raise ApiError("REQUEST_KEY_CONFLICT")
-        return message_info(existing)
-    # 새 메시지는 열린 티켓에서만 저장하며, 저장한 행의 서버 시각과 ID를 201 응답에 담는다.
-    writable(case)
-    msg_id = chat_queries.add_message(case_id, message_key, author, body)
-    return message_info(chat_queries.message(msg_id)), 201

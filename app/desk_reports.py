@@ -7,6 +7,7 @@ from .common import ApiError
 from .db import utcnow
 from .queries import ai_outcomes
 from .queries import reports as report_queries
+from .lab import enabled as lab_enabled
 from .queries.staff import notices
 
 # 화면의 달력과 일별 집계는 한국 시간을 기준으로 한다. MySQL에 저장한 일시는 UTC다.
@@ -149,12 +150,15 @@ def case_status_breakdown():
 def statistics(dates, *, staff_id=None, team_id=None, own_team=False):
     # 통화 시간 보기는 기간 내 종결된 전화 티켓을 날짜별로 집계한다.
     breakdown = request.args.get("by", "activity")
+    sort = request.args.get("sort", "default")
     if breakdown not in report_queries.STATISTIC_COLUMNS:
+        raise ApiError("INVALID_INPUT")
+    if sort not in ("default", "bucket") and not lab_enabled("LAB_SQL_INJECTION"):
         raise ApiError("INVALID_INPUT")
     voice = breakdown == "duration"
     records = report_queries.statistics(
         breakdown, midnight(dates["start"]), midnight(dates["end"] + timedelta(days=1)),
-        staff_id=staff_id, team_id=team_id, own_team=own_team,
+        staff_id=staff_id, team_id=team_id, own_team=own_team, sort=sort,
     )
 
     def cells(row):
@@ -169,7 +173,8 @@ def statistics(dates, *, staff_id=None, team_id=None, own_team=False):
         totals[key] = sum(values) if values else None
     names = TOPICS if breakdown == "topics" else OUTCOMES
     lines = [(names.get(r["bucket"], r["bucket"] or ("미분류" if breakdown == "topics" else "미기록")), cells(r)) for r in records]
-    return dict(by=breakdown, lines=lines, total=cells(totals) if records else None, count=totals["n"] or 0, voice=voice)
+    return dict(by=breakdown, sort=sort, lines=lines, total=cells(totals) if records else None,
+                count=totals["n"] or 0, voice=voice)
 
 
 def call_history(staff_id, dates):

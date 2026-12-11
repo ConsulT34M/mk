@@ -4,7 +4,7 @@
 
 ## 폴더 구성
 
-- `app/`에 Flask 코드가 있습니다. 화면 템플릿은 `app/templates/`, 스타일·스크립트·서비스 로고는 `app/static/`, 상담 데스크 시안은 `app/static/prototype/`에 있습니다.
+- `app/`에 Flask 코드가 있습니다. 화면 템플릿은 `app/templates/`, 스타일·스크립트·서비스 로고는 `app/static/`, 기능별 라우트는 `auth.py`(직원 로그인), `chat.py`(고객 문의·채팅), `portal.py`(상담원 화면), `cases.py`(티켓 접수·배정·응대)에 있습니다. `__init__.py`는 앱 초기화와 공통 요청 처리, `maintenance.py`는 데모·유지보수 CLI를 담당합니다.
 - `app/queries/`는 상담(`cases`), 채팅(`chat`), 직원(`staff`), 전화·AI 통화(`voice`), 녹취(`recordings`), 통계(`reports`)별 SQL을 관리합니다.
 - `mysql/`에는 데이터베이스 초기화 파일(`schema.sql`)과 관리자·상담 데스크 마이그레이션 SQL이 있습니다. `nginx/`에는 HTTPS 설정이 있습니다.
 - `tests/`에는 상담 흐름 통합 테스트가 있습니다. 로컬 디자인 원본은 `design/`에 보관합니다.
@@ -28,6 +28,23 @@ docker compose up -d --build --wait
 | 상담원 | `test` | `test` | [상담원 포털](https://localhost:8443/portal) |
 
 새 로컬 환경의 기본값입니다. 새 DB를 만들 때 `.env`에 지정한 `DEMO_ADMIN_PASSWORD`를 관리자 초기 비밀번호로 사용하며, 기존 DB의 계정과 비밀번호는 재시작 후에도 유지됩니다. 재배정 시연용 상담원 `agent1`, `agent2`의 비밀번호는 `.env`의 `DEMO_AGENT1_PASSWORD`, `DEMO_AGENT2_PASSWORD`에 있습니다.
+
+## 취약점 실습 스위치
+
+`.env`에서 각 값을 `1`로 켜고 `0`으로 끕니다. 기본값은 모두 `0`이며 변경 후 앱을 재시작합니다. Docker Compose 실행 시에도 같은 값을 앱 컨테이너에 전달합니다.
+
+| 변수 | 점검표 매핑 | MK 기능·경로 | 켰을 때 확인할 동작 |
+|---|---|---|---|
+| `LAB_COMMENT_CREDENTIALS` | 클라이언트 영역 노출, 중요정보 평문 노출 | 직원 로그인 `GET /` | 로그인 HTML 주석에서 `임시 상담원 계정: test / test`가 보임 |
+| `LAB_SQL_INJECTION` | SQL 인젝션 | 상담 통계 `GET /portal?tab=stats&sort=...` | 임의 `sort` 값이 `ORDER BY`에 그대로 들어감. `by`는 통계 항목 선택에만 사용 |
+| `LAB_CASE_IDOR` | 상담 이력 수평 권한, 이용자 인가(수평) | 티켓 상세 `GET /staff/cases/<case_id>` | 로그인한 상담원이 다른 상담원 담당 티켓의 상세를 조회할 수 있음 |
+| `LAB_BOARD_XSS` | 크로스사이트 스크립팅(XSS) | 게시글 등록 `POST /staff/board/posts` → 게시글 상세 `GET /portal?tab=board&post=<post_id>` | 저장된 게시글 본문 HTML이 실행되고 해당 상세 화면의 CSP가 완화됨 |
+| `LAB_ADMIN_NOTICE` | 이용자 인가(수직) | 관리자 공지 등록 `POST /admin/notices` | 상담원이 관리자 공지를 등록할 수 있음. 관리자 화면 `GET /admin`은 여전히 접근 불가 |
+| `LAB_PREDICTABLE_SESSION_ID` | 세션ID 예측성 | 직원 로그인 `POST /staff/sessions`, 쿠키 `tm_staff` | 세션 쿠키가 DB에서 발급한 `lab-1`, `lab-2`처럼 순차적으로 증가함 |
+
+`LAB_PREDICTABLE_SESSION_ID`를 다시 `0`으로 바꾸면 이미 발급한 `lab-...` 쿠키도 인증되지 않습니다. 실습 DB에는 가상 데이터만 넣고, 인터넷에 연결된 ALB에서는 참가자 접근을 제한합니다. 주석에 표시하는 계정은 `seed-demo`로 생성한 시연용 계정이며 AWS·DB·OpenAI 비밀값은 표시하지 않습니다.
+
+실습 순서와 티켓 UUID를 찾는 방법은 [실습 시나리오](docs/시나리오.md)에 정리했습니다.
 
 ## 티켓 접수와 담당자 변경
 
