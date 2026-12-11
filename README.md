@@ -40,9 +40,8 @@ docker compose up -d --build --wait
 | `LAB_CASE_IDOR` | 상담 이력 수평 권한, 이용자 인가(수평) | 티켓 상세 `GET /staff/cases/<case_id>` | 로그인한 상담원이 다른 상담원 담당 티켓의 상세를 조회할 수 있음 |
 | `LAB_BOARD_XSS` | 크로스사이트 스크립팅(XSS) | 게시글 등록 `POST /staff/board/posts` → 게시글 상세 `GET /portal?tab=board&post=<post_id>` | 저장된 게시글 본문 HTML이 실행되고 해당 상세 화면의 CSP가 완화됨 |
 | `LAB_ADMIN_NOTICE` | 이용자 인가(수직) | 관리자 공지 등록 `POST /admin/notices` | 상담원이 관리자 공지를 등록할 수 있음. 관리자 화면 `GET /admin`은 여전히 접근 불가 |
-| `LAB_PREDICTABLE_SESSION_ID` | 세션ID 예측성 | 직원 로그인 `POST /staff/sessions`, 쿠키 `tm_staff` | 세션 쿠키가 DB에서 발급한 `lab-1`, `lab-2`처럼 순차적으로 증가함 |
 
-`LAB_PREDICTABLE_SESSION_ID`를 다시 `0`으로 바꾸면 이미 발급한 `lab-...` 쿠키도 인증되지 않습니다. 실습 DB에는 가상 데이터만 넣고, 인터넷에 연결된 ALB에서는 참가자 접근을 제한합니다. 주석에 표시하는 계정은 `seed-demo`로 생성한 시연용 계정이며 AWS·DB·OpenAI 비밀값은 표시하지 않습니다.
+실습 DB에는 가상 데이터만 넣고, 인터넷에 연결된 ALB에서는 참가자 접근을 제한합니다. 주석에 표시하는 계정은 `seed-demo`로 생성한 시연용 계정이며 AWS·DB·OpenAI 비밀값은 표시하지 않습니다.
 
 실습 순서와 티켓 UUID를 찾는 방법은 [실습 시나리오](docs/시나리오.md)에 정리했습니다.
 

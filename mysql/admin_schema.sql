@@ -19,11 +19,6 @@ CREATE TABLE IF NOT EXISTS agent_quota (
     FOREIGN KEY (staff_id) REFERENCES staff_account(staff_id)
 ) ENGINE=InnoDB;
 
--- 실습 모드에서 순차 직원 세션 번호를 발급한다.
-CREATE TABLE IF NOT EXISTS lab_session_counter (
-    id BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY
-) ENGINE=InnoDB;
-
 -- 관리자의 변경 작업과 대상
 CREATE TABLE IF NOT EXISTS admin_change (
     change_id BIGINT PRIMARY KEY AUTO_INCREMENT,

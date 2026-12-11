@@ -26,11 +26,6 @@ def create_session(token_hash, staff_id, expires_at):
     )
 
 
-def next_lab_session_number():
-    # DB 자동 증가를 사용해 여러 앱 인스턴스에서도 같은 번호를 발급하지 않는다.
-    return run("INSERT INTO lab_session_counter () VALUES ()")
-
-
 def delete_session(token_hash):
     # 직원 로그인 세션 한 건을 삭제한다.
     run("DELETE FROM staff_session WHERE token_hash=%s", (token_hash,))
